@@ -14,13 +14,13 @@ One extension, one settings namespace (`observational-memory`), three compaction
 ```
 observational-memory/
 ├── observational_memory.py     # composition root: def new_extension() -> pig_sdk.Extension
-├── kernel/                     # shared, slice-agnostic primitives
+├── om_kernel/                  # shared, slice-agnostic primitives
 │   ├── settings.py             # Config schema, load_config(cwd), threshold resolvers
 │   ├── text.py                 # token estimates, timestamps, hashing, clipping
 │   ├── entries.py              # PiG session entry helpers, serialization, recall source rendering
 │   ├── workers.py              # child agent session runner for observer/reflector/dropper
 │   └── runtime.py              # Runtime state, model resolution, notifications, debug log
-├── slices/
+├── om_slices/
 │   ├── memory/                 # OM ledger: records, fold/projection, progress, coverage,
 │   │                           #   prompts, agents, pipeline, triggers, compaction catch-up
 │   ├── vcc/                    # VCC: content/normalize, shell/commands/commits/extract,
@@ -36,13 +36,13 @@ observational-memory/
 
 Every Python file is kept at or below 400 lines. Hooks registered exactly once:
 
-- `session_before_compact` — `slices/compaction/hook.py` (mode dispatcher)
-- `session_before_tree` — `slices/vcc/tree.py` (branch summaries)
-- `agent_start`, `turn_end`, `agent_settled`, `session_shutdown` — `slices/memory/triggers.py`
+- `session_before_compact` — `om_slices/compaction/hook.py` (mode dispatcher)
+- `session_before_tree` — `om_slices/vcc/tree.py` (branch summaries)
+- `agent_start`, `turn_end`, `agent_settled`, `session_shutdown` — `om_slices/memory/triggers.py`
   (single `agent_settled` handler runs idle consolidation and then the compaction trigger)
 - `session_compact`, `session_compact_failed` — composition root (VCC follow-up prompt delivery)
-- tool `recall` — `slices/recall/tool.py`
-- commands `om:status`, `om:view` — `slices/commands/`
+- tool `recall` — `om_slices/recall/tool.py`
+- commands `om:status`, `om:view` — `om_slices/commands/`
 
 ## Settings
 
@@ -142,7 +142,7 @@ Registered once as `recall`. Returns text plus structured details, capped at 50 
   active path has no results in lineage scope, recall falls back to `all` with a note.
 - `page`: 1-based paging for search/range/touched.
 
-Argument repair runs in `prepare_arguments` (`slices/recall/request.py`): numeric strings,
+Argument repair runs in `prepare_arguments` (`om_slices/recall/request.py`): numeric strings,
 `#N` indices, single expand/range values, reversed ranges, case-normalized enums, scope in
 mode, dropped unknown params named in output (`Ignored: ...`). One action runs per call,
 precedence: drill-down, touched, expand, range, search, recent (last 25 entries).
@@ -160,7 +160,7 @@ pig -p 'hello' --no-session -e ~/.pig/agent/extensions/observational-memory --mo
 # after editing while a session is running
 pig reload
 # offline syntax/import checks (SDK path provides pig_sdk)
-PYTHONPATH="$PWD:$HOME/.pig/state/pigsdk/sdk-py-56c370fe6b6106c4" /usr/bin/python3 -m py_compile observational_memory.py kernel/*.py slices/*/*.py
+PYTHONPATH="$PWD:$HOME/.pig/state/pigsdk/sdk-py-56c370fe6b6106c4" /usr/bin/python3 -m py_compile observational_memory.py om_kernel/*.py om_slices/*/*.py
 ```
 
 ## Benchmarks

@@ -10,13 +10,13 @@ from pathlib import Path
 
 from tests.helpers import assistant, user
 
-from kernel.entries import (
+from om_kernel.entries import (
     serialize_conversation,
     serialize_source_addressed_branch_entries,
     render_recall_source_entry,
     to_llm_safe,
 )
-from kernel.settings import (
+from om_kernel.settings import (
     Config,
     ModelTarget,
     load_config,
@@ -26,7 +26,7 @@ from kernel.settings import (
     resolve_observer_chunk_max_tokens,
     resolve_worker_memory_max_tokens,
 )
-from kernel.text import (
+from om_kernel.text import (
     clip,
     estimate_entry_tokens,
     estimate_string_tokens,
@@ -35,20 +35,20 @@ from kernel.text import (
     hash_id,
     timestamp_ms,
 )
-from slices.memory import prompts
-from slices.memory.coverage import (
+from om_slices.memory import prompts
+from om_slices.memory.coverage import (
     observation_pool_metrics,
     reflection_coverage_map,
     select_drop_candidates,
 )
-from slices.memory.ledger import (
+from om_slices.memory.ledger import (
     build_compaction_projection,
     diff_projection,
     fold_ledger,
     full_projection,
     visible_projection,
 )
-from slices.memory.progress import (
+from om_slices.memory.progress import (
     compaction_range_start_index,
     latest_coverage_index,
     observed_tokens_since_last_compaction,
@@ -57,9 +57,9 @@ from slices.memory.progress import (
     raw_tokens_since_observation_coverage,
     unobserved_source_span_before,
 )
-from slices.memory.recall_sources import recall_memory_sources
-from slices.memory.render import render_summary_with_budget
-from slices.memory.records import (
+from om_slices.memory.recall_sources import recall_memory_sources
+from om_slices.memory.render import render_summary_with_budget
+from om_slices.memory.records import (
     OM_FOLDED,
     OM_OBSERVATIONS_DROPPED,
     OM_OBSERVATIONS_RECORDED,

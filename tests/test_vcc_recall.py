@@ -6,20 +6,20 @@ from dataclasses import replace
 
 from tests.helpers import FakeCtx, FakeRuntime, assistant, tool_result, user
 
-from kernel.settings import Config
-from kernel.text import hash_id
-from slices.recall.drill import expand_entry_file, parse_drill_down
-from slices.recall.index import build_global_index_by_id, load_messages_from_entries, load_view
-from slices.recall.memory import lookup_memory_id
-from slices.recall.request import normalize_tool_params, parse_tool_request
-from slices.recall.search import get_touched_files, search_entries_detailed
-from slices.recall.tool import execute_recall
-from slices.vcc.brief import compile_brief, truncate_tokens, truncate_tokens_head_tail
-from slices.vcc.commands import extract_tracked_commands, format_tracked_commands
-from slices.vcc.commits import extract_commits, format_commits
-from slices.vcc.compile import compile_vcc_compaction
-from slices.vcc.content import extract_paths
-from slices.vcc.cut import (
+from om_kernel.settings import Config
+from om_kernel.text import hash_id
+from om_slices.recall.drill import expand_entry_file, parse_drill_down
+from om_slices.recall.index import build_global_index_by_id, load_messages_from_entries, load_view
+from om_slices.recall.memory import lookup_memory_id
+from om_slices.recall.request import normalize_tool_params, parse_tool_request
+from om_slices.recall.search import get_touched_files, search_entries_detailed
+from om_slices.recall.tool import execute_recall
+from om_slices.vcc.brief import compile_brief, truncate_tokens, truncate_tokens_head_tail
+from om_slices.vcc.commands import extract_tracked_commands, format_tracked_commands
+from om_slices.vcc.commits import extract_commits, format_commits
+from om_slices.vcc.compile import compile_vcc_compaction
+from om_slices.vcc.content import extract_paths
+from om_slices.vcc.cut import (
     apply_context_edits,
     apply_tail_budget,
     build_own_cut,
@@ -29,13 +29,13 @@ from slices.vcc.cut import (
     parse_keep_and_prompt,
     resolve_smart_keep_user_turns,
 )
-from slices.vcc.extract import extract_files, extract_user_messages
-from slices.vcc.format import cap_brief, format_summary, wrap_long_lines
-from slices.vcc.normalize import filter_noise, normalize
-from slices.vcc.rank import select_ranked_brief_blocks
-from slices.vcc.shell import compress_bash, is_trivial_only_bash
-from slices.vcc.summary import compile_ranked, strip_recall_note
-from slices.vcc.tree import handle_before_tree
+from om_slices.vcc.extract import extract_files, extract_user_messages
+from om_slices.vcc.format import cap_brief, format_summary, wrap_long_lines
+from om_slices.vcc.normalize import filter_noise, normalize
+from om_slices.vcc.rank import select_ranked_brief_blocks
+from om_slices.vcc.shell import compress_bash, is_trivial_only_bash
+from om_slices.vcc.summary import compile_ranked, strip_recall_note
+from om_slices.vcc.tree import handle_before_tree
 
 
 def raw_messages():
@@ -223,7 +223,7 @@ class RecallSliceTests(unittest.TestCase):
         ctx = FakeCtx(self.entries, branch)
         self.assertEqual(len(load_view(ctx, scope="all")["rendered"]), 14)
         self.assertEqual(len(load_view(ctx, scope="lineage")["rendered"]), 13)
-        from slices.recall.index import current_turn_indices
+        from om_slices.recall.index import current_turn_indices
         turn_ctx = FakeCtx([user("t1", "q"), assistant("t2", "a")])
         self.assertEqual(current_turn_indices(turn_ctx), {0, 1})
         self.assertEqual(current_turn_indices(FakeCtx([user("t1", "q")])), set())

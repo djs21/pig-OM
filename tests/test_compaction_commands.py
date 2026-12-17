@@ -9,14 +9,14 @@ from dataclasses import replace
 from tests.helpers import FakeCtx, FakeExt, FakeRuntime, assistant, user
 
 import pig_sdk
-from kernel.settings import Config, ModelTarget
-from kernel.text import hash_id
-from slices.commands import register as register_commands
-from slices.commands.view import first_arg
-from slices.compaction.hook import register as register_compaction_hook
-from slices.compaction.trigger import maybe_trigger_compaction, should_trigger
-from slices.memory.records import OM_OBSERVATIONS_RECORDED, OM_REFLECTIONS_RECORDED
-from slices.memory.triggers import maybe_launch_consolidation
+from om_kernel.settings import Config, ModelTarget
+from om_kernel.text import hash_id
+from om_slices.commands import register as register_commands
+from om_slices.commands.view import first_arg
+from om_slices.compaction.hook import register as register_compaction_hook
+from om_slices.compaction.trigger import maybe_trigger_compaction, should_trigger
+from om_slices.memory.records import OM_OBSERVATIONS_RECORDED, OM_REFLECTIONS_RECORDED
+from om_slices.memory.triggers import maybe_launch_consolidation
 
 
 def obs(content, ts="2026-01-01 10:00", relevance="high", sources=("m1",), tokens=12):

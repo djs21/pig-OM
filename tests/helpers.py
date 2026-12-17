@@ -15,8 +15,8 @@ except Exception:
         if candidate not in sys.path:
             sys.path.insert(0, candidate)
 
-from kernel.runtime import Runtime  # noqa: E402
-from kernel.settings import Config  # noqa: E402
+from om_kernel.runtime import Runtime  # noqa: E402
+from om_kernel.settings import Config  # noqa: E402
 
 
 class FakeSM:

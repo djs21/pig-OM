@@ -22,15 +22,15 @@ from tests.helpers import FakeCtx, FakeExt, FakeRuntime, assistant, tool_result,
 
 import pig_sdk  # noqa: E402
 
-from kernel.settings import Config  # noqa: E402
-from kernel.text import estimate_string_tokens, hash_id  # noqa: E402
-from slices.compaction.hook import register as register_compaction_hook  # noqa: E402
-from slices.memory.records import (  # noqa: E402
+from om_kernel.settings import Config  # noqa: E402
+from om_kernel.text import estimate_string_tokens, hash_id  # noqa: E402
+from om_slices.compaction.hook import register as register_compaction_hook  # noqa: E402
+from om_slices.memory.records import (  # noqa: E402
     OM_OBSERVATIONS_RECORDED,
     OM_REFLECTIONS_RECORDED,
 )
-from slices.recall.index import load_view  # noqa: E402
-from slices.recall.search import search_entries_detailed  # noqa: E402
+from om_slices.recall.index import load_view  # noqa: E402
+from om_slices.recall.search import search_entries_detailed  # noqa: E402
 
 TURNS = 48
 PROBES = {

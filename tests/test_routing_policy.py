@@ -9,10 +9,10 @@ from pathlib import Path
 
 from tests.helpers import FakeCtx, FakeExt, FakeRuntime, user
 
-from kernel.runtime import Runtime, debug_log
-from kernel.settings import Config, ModelTarget, load_config
-from slices.memory.model_resolver import ModelResolver
-from slices.memory.triggers import maybe_launch_consolidation
+from om_kernel.runtime import Runtime, debug_log
+from om_kernel.settings import Config, ModelTarget, load_config
+from om_slices.memory.model_resolver import ModelResolver
+from om_slices.memory.triggers import maybe_launch_consolidation
 
 DEBUG_LOG = Path("/tmp/observational-memory-debug.log")
 

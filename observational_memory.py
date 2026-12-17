@@ -10,14 +10,14 @@ if _HERE not in sys.path:
 
 import pig_sdk  # noqa: E402
 
-from kernel.runtime import Runtime, debug_log, format_notify_error  # noqa: E402
+from om_kernel.runtime import Runtime, debug_log, format_notify_error  # noqa: E402
 
-from slices.commands import register as register_commands  # noqa: E402
-from slices.compaction.hook import register as register_compaction_hook  # noqa: E402
-from slices.compaction.trigger import maybe_trigger_compaction  # noqa: E402
-from slices.memory.triggers import register_memory_triggers  # noqa: E402
-from slices.recall.tool import register as register_recall_tool  # noqa: E402
-from slices.vcc.tree import register as register_tree_hook  # noqa: E402
+from om_slices.commands import register as register_commands  # noqa: E402
+from om_slices.compaction.hook import register as register_compaction_hook  # noqa: E402
+from om_slices.compaction.trigger import maybe_trigger_compaction  # noqa: E402
+from om_slices.memory.triggers import register_memory_triggers  # noqa: E402
+from om_slices.recall.tool import register as register_recall_tool  # noqa: E402
+from om_slices.vcc.tree import register as register_tree_hook  # noqa: E402
 
 EXTENSION_NAME = "observational-memory"
 
