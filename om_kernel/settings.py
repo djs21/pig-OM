@@ -154,6 +154,72 @@ def _pi_compaction_enabled(path: Path) -> bool | None:
     return None
 
 
+def host_compaction_settings(cwd: str | None = None) -> dict[str, Any]:
+    """PiG host `compaction` settings merged global then project (top-level key)."""
+    paths = [_agent_dir() / "settings.json"]
+    if cwd:
+        paths.append(Path(cwd).expanduser() / ".pig" / "settings.json")
+    merged: dict[str, Any] = {}
+    overrides: dict[str, dict[str, Any]] = {}
+    for path in paths:
+        raw = _read_json(path).get("compaction")
+        if not isinstance(raw, dict):
+            continue
+        for key, value in raw.items():
+            if key != "modelOverrides":
+                merged[key] = value
+        model_overrides = raw.get("modelOverrides")
+        if isinstance(model_overrides, dict):
+            for key, value in model_overrides.items():
+                if isinstance(key, str) and isinstance(value, dict):
+                    existing = dict(overrides.get(key) or {})
+                    existing.update(value)
+                    overrides[key] = existing
+    if overrides:
+        merged["modelOverrides"] = overrides
+    return merged
+
+
+def resolve_host_compaction_policy(
+    cwd: str | None = None,
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+    context_window: int | None = None,
+) -> dict[str, Any]:
+    raw = host_compaction_settings(cwd)
+    enabled = raw.get("enabled") if isinstance(raw.get("enabled"), bool) else True
+    reserve = _positive_int(raw.get("reserveTokens")) or 16_384
+    keep = _positive_int(raw.get("keepRecentTokens")) or 20_000
+    model_key = f"{provider}/{model}" if provider and model else None
+    overridden = False
+    overrides = raw.get("modelOverrides")
+    if model_key and isinstance(overrides, dict) and isinstance(overrides.get(model_key), dict):
+        entry = overrides[model_key]
+        model_reserve = _positive_int(entry.get("reserveTokens"))
+        if model_reserve is not None:
+            reserve = model_reserve
+            overridden = True
+        model_keep = _positive_int(entry.get("keepRecentTokens"))
+        if model_keep is not None:
+            keep = model_keep
+            overridden = True
+    threshold = None
+    percent = None
+    if isinstance(context_window, int) and context_window > 0:
+        threshold = max(0, context_window - reserve)
+        percent = threshold / context_window * 100
+    return {
+        "enabled": enabled,
+        "reserveTokens": reserve,
+        "keepRecentTokens": keep,
+        "modelKey": model_key,
+        "overridden": overridden,
+        "threshold": threshold,
+        "percent": percent,
+    }
+
+
 def _env_passive() -> bool | None:
     raw = os.environ.get(PASSIVE_ENV)
     if raw is None:

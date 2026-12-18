@@ -21,6 +21,7 @@ from om_kernel.settings import (
     ModelTarget,
     load_config,
     resolve_compact_after_tokens,
+    resolve_host_compaction_policy,
     resolve_compaction_max_retained_tokens,
     resolve_compaction_summary_max_tokens,
     resolve_observer_chunk_max_tokens,
@@ -172,6 +173,41 @@ class SettingsTests(unittest.TestCase):
             os.environ.pop("PIG_OBSERVATIONAL_MEMORY_PASSIVE", None)
         else:
             os.environ["PIG_OBSERVATIONAL_MEMORY_PASSIVE"] = old_passive
+
+    def test_host_compaction_policy_model_override(self):
+        old_agent = os.environ.get("PIG_CODING_AGENT_DIR")
+        with tempfile.TemporaryDirectory() as tmp:
+            agent_dir = Path(tmp) / "agent"
+            agent_dir.mkdir()
+            project = Path(tmp) / "project"
+            (project / ".pig").mkdir(parents=True)
+            (agent_dir / "settings.json").write_text(json.dumps({
+                "compaction": {
+                    "enabled": True,
+                    "reserveTokens": 16384,
+                    "modelOverrides": {"miayam/main": {"reserveTokens": 81920}},
+                },
+            }))
+            os.environ["PIG_CODING_AGENT_DIR"] = str(agent_dir)
+            policy = resolve_host_compaction_policy(str(project), provider="miayam", model="main", context_window=256000)
+            self.assertTrue(policy["enabled"])
+            self.assertTrue(policy["overridden"])
+            self.assertEqual(policy["reserveTokens"], 81920)
+            self.assertEqual(policy["threshold"], 174080)
+            self.assertAlmostEqual(policy["percent"], 68.0, places=6)
+            default = resolve_host_compaction_policy(str(project), provider="miayam", model="reviewer", context_window=256000)
+            self.assertFalse(default["overridden"])
+            self.assertEqual(default["reserveTokens"], 16384)
+            self.assertEqual(default["threshold"], 239616)
+            (project / ".pig" / "settings.json").write_text(json.dumps({
+                "compaction": {"enabled": False},
+            }))
+            disabled = resolve_host_compaction_policy(str(project), provider="miayam", model="main", context_window=256000)
+            self.assertFalse(disabled["enabled"])
+        if old_agent is None:
+            os.environ.pop("PIG_CODING_AGENT_DIR", None)
+        else:
+            os.environ["PIG_CODING_AGENT_DIR"] = old_agent
 
     def test_threshold_resolvers(self):
         cfg = Config()

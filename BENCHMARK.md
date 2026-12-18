@@ -63,13 +63,22 @@ because the marker appears in both the turn and its observation/assistant text).
   at pi-vcc defaults. On this fixture smart-keep retains the last 25k-token
   tail (`firstKeptEntryId = u44`) and summarizes the prefix.
 - `compactAfterTokens=81000` / `compactAfterTokensMode="calibrated"` and
-  `compactAfterTokensRatio=0.68` are kept at OM defaults. PiG's own auto
-  compaction threshold is `contextWindow - reserveTokens` (256k - 16k =
-  239.6k by default); OM's calibrated 81k proactive trigger fires earlier
-  (intentionally, so memory compaction happens before the native limit), while
-  `vcc` and real Pi auto-compaction still work through the same hook and do not
-  double-compact because the dispatcher is registered once and tracks
-  `compact_hook_in_flight`.
+  `compactAfterTokensRatio=0.68` are kept at OM defaults, but both thresholds
+  are now compared against **actual context tokens** (usage or anchor+estimate
+  fallback), not observed source tokens. Previously `observed_tokens_since_last_compaction`
+  excluded system/tools (~28-49k), memory records and the unobserved tail
+  (~0-36k), so `ratio=0.68` only fired around 86-94% actual context.
+  `benchmarks/replay_trigger.py` reproduces this on recorded sessions: actual
+  context first crossed 174,080 tokens at 68-70% while recorded compactions ran
+  at 221-241k (86.5-94.3%) via PiG's host limit.
+- Mid-run trigger uses **Option B**: PiG host `compaction.modelOverrides` reserve
+  `(1 - 0.68) * 256000 = 81920`, making `contextWindow - reserveTokens` equal
+  `174080` (68%). Host raises `session_before_compact`; the single OM dispatcher
+  writes the hybrid/VCC/memory summary. No `ctx.compact` is called from
+  `turn_end` (Option A remains an experiment), and a single dispatcher plus
+  `compact_hook_in_flight`/`compact_in_flight`/context-drop guards prevent
+  double compactions. With PiG's default reserve 16,384 the host limit stays
+  239,616 (93.6%).
 - `compactionSummaryMaxTokens` raw window split remains 12.5% of the context
   window with 8k fallback; retained-tail budget remains 50% of window with 60k
   fallback.

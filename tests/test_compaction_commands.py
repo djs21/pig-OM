@@ -14,7 +14,12 @@ from om_kernel.text import hash_id
 from om_slices.commands import register as register_commands
 from om_slices.commands.view import first_arg
 from om_slices.compaction.hook import register as register_compaction_hook
-from om_slices.compaction.trigger import maybe_trigger_compaction, should_trigger
+from om_slices.compaction.trigger import (
+    estimated_context_tokens,
+    maybe_trigger_compaction,
+    progress_snapshot,
+    should_trigger,
+)
 from om_slices.memory.records import OM_OBSERVATIONS_RECORDED, OM_REFLECTIONS_RECORDED
 from om_slices.memory.triggers import maybe_launch_consolidation
 
@@ -199,6 +204,111 @@ class TriggerTests(unittest.TestCase):
         self.assertIsNone(maybe_launch_consolidation(ctx, runtime))
 
 
+class TriggerMetricTests(unittest.TestCase):
+    def _runtime(self, **overrides):
+        cfg = replace(
+            Config(),
+            compact_after_tokens_mode="ratio",
+            compact_after_tokens_ratio=0.68,
+            debug_log=False,
+            **overrides,
+        )
+        return FakeRuntime(cfg)
+
+    def test_ratio_uses_actual_context_tokens_not_observed(self):
+        runtime = self._runtime()
+        entries = [user("u1", "small turn"), user("u2", "another small turn")]
+        usage_hi = {"tokens": 180_000, "contextWindow": 256_000}
+        decision = should_trigger(runtime, entries, ctx=FakeCtx(entries, usage=usage_hi))
+        self.assertTrue(decision["trigger"])
+        self.assertEqual(decision["progress"], 180_000)
+        self.assertEqual(decision["threshold"], int(256_000 * 0.68))
+        self.assertEqual(decision["progressSource"], "context_usage")
+        self.assertLess(decision["observedTokens"], decision["threshold"])
+        # Large source history but low actual context must not trigger early.
+        big = [user("b1", "word " * 175_000)]
+        usage_lo = {"tokens": 100_000, "contextWindow": 256_000}
+        decision = should_trigger(runtime, big, ctx=FakeCtx(big, usage=usage_lo))
+        self.assertFalse(decision["trigger"])
+        self.assertEqual(decision["reason"], "below_threshold")
+        self.assertGreaterEqual(decision["estimatedTokens"], decision["threshold"])
+        self.assertEqual(decision["progress"], 100_000)
+
+    def test_fallback_anchor_and_append_estimate(self):
+        runtime = self._runtime()
+        anchor = assistant("a1", "answer")
+        anchor["message"]["usage"] = {"totalTokens": 172_000}
+        anchor["message"]["stopReason"] = "stop"
+        entries = [user("u1", "q"), anchor]
+        ctx = FakeCtx(entries)
+        snap = progress_snapshot(runtime, entries, ctx=ctx)
+        self.assertEqual(snap["progressSource"], "entries_estimate")
+        self.assertEqual(snap["progress"], 172_000)
+        self.assertFalse(should_trigger(runtime, entries, ctx=ctx)["trigger"])
+        entries2 = entries + [user("u2", "x" * 12_000)]  # +3000 estimated tokens
+        decision = should_trigger(runtime, entries2, ctx=FakeCtx(entries2))
+        self.assertTrue(decision["trigger"])
+        self.assertGreaterEqual(decision["progress"], 174_080)
+
+    def test_fallback_compaction_boundary_and_guard_no_double(self):
+        entries = [
+            user("u1", "old " * 100),
+            assistant("a1", "old answer"),
+            {"type": "compaction", "id": "c1", "firstKeptEntryId": "u1", "summary": "s" * 400,
+             "tokensBefore": 200_000, "details": {"compactor": "observational-memory"}},
+            user("u2", "after " * 25),
+        ]
+        # summary(100) + kept old user(50) + old assistant(0 since no usage) + after(37)
+        self.assertGreater(estimated_context_tokens(entries), 100)
+        runtime = self._runtime()
+        ctx = FakeCtx(entries, usage={"tokens": 180_000, "contextWindow": 256_000})
+        self.assertTrue(maybe_trigger_compaction(runtime, ctx))
+        self.assertEqual(len(ctx.compact_calls), 1)
+        self.assertTrue(runtime.compact_in_flight)
+        self.assertFalse(maybe_trigger_compaction(runtime, ctx))
+        self.assertEqual(len(ctx.compact_calls), 1)
+        ctx.compact_calls[0]["on_complete"]({"summary": "done"})
+        self.assertFalse(runtime.compact_in_flight)
+        # Context dropped below threshold after compaction: must not trigger again.
+        ctx.usage = {"tokens": 40_000, "contextWindow": 256_000}
+        self.assertFalse(maybe_trigger_compaction(runtime, ctx))
+        self.assertEqual(len(ctx.compact_calls), 1)
+        # Hook guard prevents a concurrent host hook + proactive compact.
+        runtime.compact_hook_in_flight = True
+        self.assertEqual(should_trigger(runtime, entries, ctx=ctx)["reason"], "compact_hook_in_flight")
+        runtime.compact_hook_in_flight = False
+
+    def test_ratio_ignores_pi_auto_flag_and_unknown_window(self):
+        runtime = self._runtime(pi_auto_compaction_enabled=False)
+        entries = [user("u1", "hello")]
+        usage = {"tokens": 180_000, "contextWindow": 256_000}
+        decision = should_trigger(runtime, entries, ctx=FakeCtx(entries, usage=usage))
+        self.assertTrue(decision["trigger"])
+        self.assertEqual(decision["progressSource"], "context_usage")
+        # No context window: ratio falls back to compactAfterTokens, no percent.
+        entries2 = [user("u2", "word " * 1000)]
+        ctx = FakeCtx(entries2, model_window=0)
+        snap = progress_snapshot(runtime, entries2, ctx=ctx)
+        self.assertIsNone(snap["percent"])
+        self.assertEqual(snap["threshold"], runtime.config.compact_after_tokens)
+
+    def test_host_reserve_ratio_hook_handles_threshold_compaction(self):
+        entries = live_branch("t")
+        runtime = FakeRuntime(replace(Config(), compaction_mode="hybrid", debug_log=False))
+        ext = FakeExt()
+        register_compaction_hook(ext, runtime)
+        handler = ext.handlers[pig_sdk.EVENT_SESSION_BEFORE_COMPACT][0]
+        result = handler(FakeCtx(entries), {
+            "preparation": {"tokensBefore": 174_080, "firstKeptEntryId": "tu4", "previousSummary": None},
+            "branchEntries": entries,
+            "reason": "threshold",
+            "willRetry": False,
+        })
+        self.assertIsNotNone(result)
+        self.assertEqual(result["compaction"]["details"]["mode"], "hybrid")
+        self.assertEqual(runtime.last_compaction_stats["reason"], "threshold")
+
+
 class CommandsAndRootTests(unittest.TestCase):
     def test_commands_status_view(self):
         o1 = obs("first observation alpha")
@@ -227,6 +337,8 @@ class CommandsAndRootTests(unittest.TestCase):
         self.assertIn("Observations: 2 recorded", status_text)
         self.assertIn("── Activity ──", status_text)
         self.assertIn("── Models ──", status_text)
+        self.assertIn("context tokens", status_text)
+        self.assertIn("PiG host auto-compact:", status_text)
         ctxv = FakeCtx(entries)
         ext.commands["om:view"][1](ctxv, "")
         self.assertTrue(ctxv.copied)

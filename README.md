@@ -74,9 +74,9 @@ Settings live under the `observational-memory` key in `~/.pig/agent/settings.jso
 | `observeAfterTokens` | `10000` | Observer threshold (source tokens / real delta) |
 | `reflectAfterTokens` | `20000` | Reflector threshold (observed tokens) |
 | `observerChunkMaxTokens` | `null` (auto ~20% window) | Max observer chunk tokens |
-| `compactAfterTokens` | `81000` | Proactive compaction threshold (calibrated mode) |
+| `compactAfterTokens` | `81000` | Proactive compaction threshold (calibrated mode), measured on actual context tokens |
 | `compactAfterTokensMode` | `"calibrated"` | `calibrated` \| `ratio` |
-| `compactAfterTokensRatio` | `0.68` | Ratio threshold when mode is `ratio` |
+| `compactAfterTokensRatio` | `0.68` | Ratio threshold of the context window when mode is `ratio`, measured on actual context tokens |
 | `compactionMaxRetainedTokens` | `null` (50% window / 60k fallback) | Retained tail budget for OM cut |
 | `compactionSummaryMaxTokens` | `null` (12.5% window / 8k fallback) | Summary budget (hybrid splits this between VCC and memory) |
 | `compactionCatchUpMaxChunks` | `2` | Observer catch-up chunks before compaction cut |
@@ -104,6 +104,37 @@ Settings live under the `observational-memory` key in `~/.pig/agent/settings.jso
 | `vccBriefTokensPerBlock` | `15` | Per-block token estimate used when budgeting blocks |
 
 `piAutoCompactionEnabled` is derived from PiG's top-level `compaction.enabled` setting.
+
+### Compaction trigger timing
+
+Both `calibrated` (`compactAfterTokens`) and `ratio` (`compactAfterTokensRatio`) thresholds
+are compared against the **actual current context tokens**:
+`ctx.get_context_usage().tokens` when available, else the last valid assistant
+`usage.totalTokens` plus estimates of appended entries (and the compaction summary/kept
+entries when no assistant turn follows the last compaction). Observed source tokens remain
+diagnostic only (`/om:status` shows both) because they exclude system prompt/tools, memory
+records and the unobserved observer tail.
+
+The OM proactive trigger runs on `agent_settled` when the session is idle. To also compact
+mid-run *before* PiG's default host limit (`contextWindow - reserveTokens`, 239.6k = 93.6%
+of 256k), set PiG's host reserve to `(1 - ratio) * contextWindow` via `modelOverrides`:
+
+```json
+{
+  "compaction": {
+    "enabled": true,
+    "modelOverrides": {
+      "miayam/main": { "reserveTokens": 81920 }
+    }
+  }
+}
+```
+
+Then PiG itself raises `session_before_compact` at `256000 - 81920 = 174080` tokens (68%),
+and the single OM dispatcher writes the hybrid/VCC/memory summary. Do not run a second
+mid-run trigger (`ctx.compact` from `turn_end`); there is one dispatcher, and
+`compact_hook_in_flight` / `compact_in_flight` plus the context-below-threshold check
+prevent double compactions. `/om:status` prints the resolved host auto-compact threshold.
 
 ### Models
 
@@ -161,6 +192,8 @@ pig -p 'hello' --no-session -e ~/.pig/agent/extensions/observational-memory --mo
 pig reload
 # offline syntax/import checks (SDK path provides pig_sdk)
 PYTHONPATH="$PWD:$HOME/.pig/state/pigsdk/sdk-py-56c370fe6b6106c4" /usr/bin/python3 -m py_compile observational_memory.py om_kernel/*.py om_slices/*/*.py
+# replay actual vs observed trigger thresholds on recorded sessions
+PYTHONPATH="$PWD:$HOME/.pig/state/pigsdk/sdk-py-56c370fe6b6106c4" /usr/bin/python3 benchmarks/replay_trigger.py --recent 4
 ```
 
 ## Benchmarks

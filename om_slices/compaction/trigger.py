@@ -5,8 +5,12 @@ from typing import Any
 
 from om_kernel.runtime import Runtime, debug_log, format_notify_error, notify, safe_has_ui
 from om_kernel.settings import resolve_compact_after_tokens
+from om_kernel.text import estimate_entry_tokens, estimate_string_tokens
 
 from om_slices.memory.progress import (
+    context_tokens_from_usage,
+    entry_index_for_id,
+    find_last_compaction_index,
     observed_tokens_since_last_compaction,
     raw_tokens_since_last_compaction,
 )
@@ -33,6 +37,40 @@ def _context_usage_tokens(usage: Any) -> int | None:
     if isinstance(usage, (int, float)) and not isinstance(usage, bool):
         return max(0, int(usage))
     return None
+
+
+def _valid_assistant_context_tokens(entry: Any) -> int | None:
+    if not isinstance(entry, dict) or entry.get("type") != "message":
+        return None
+    message = entry.get("message")
+    if not isinstance(message, dict) or message.get("role") != "assistant":
+        return None
+    if message.get("stopReason") in ("aborted", "error"):
+        return None
+    return context_tokens_from_usage(message.get("usage"))
+
+
+def estimated_context_tokens(entries: list[dict[str, Any]]) -> int:
+    """Fallback context estimate: last valid assistant usage + appended entries."""
+    last_compaction = find_last_compaction_index(entries)
+    search_start = last_compaction + 1
+    for index in range(len(entries) - 1, search_start - 1, -1):
+        anchor = _valid_assistant_context_tokens(entries[index])
+        if anchor is not None:
+            return anchor + sum(estimate_entry_tokens(entry) for entry in entries[index + 1 :])
+    if last_compaction < 0:
+        return sum(estimate_entry_tokens(entry) for entry in entries)
+    total = 0
+    compaction = entries[last_compaction]
+    summary = compaction.get("summary")
+    if isinstance(summary, str):
+        total += estimate_string_tokens(summary)
+    first_kept = compaction.get("firstKeptEntryId")
+    kept_index = entry_index_for_id(entries, first_kept if isinstance(first_kept, str) else None)
+    if kept_index >= 0:
+        total += sum(estimate_entry_tokens(entry) for entry in entries[kept_index:last_compaction])
+    total += sum(estimate_entry_tokens(entry) for entry in entries[last_compaction + 1 :])
+    return total
 
 
 def _usage_context_window(usage: Any, fallback: int | None) -> int | None:
@@ -95,6 +133,50 @@ def _safe_context_usage(ctx: Any) -> Any:
     return None
 
 
+def progress_snapshot(
+    runtime: Runtime,
+    entries: list[dict[str, Any]],
+    *,
+    ctx: Any = None,
+    context_window: int | None = None,
+    context_usage: Any = None,
+) -> dict[str, Any]:
+    cfg = runtime.config
+    if context_window is None and ctx is not None:
+        try:
+            context_window = runtime.context_window(ctx)
+        except Exception:
+            context_window = None
+    if ctx is not None and context_usage is None:
+        context_usage = _safe_context_usage(ctx)
+    usage_tokens = _context_usage_tokens(context_usage)
+    window = _usage_context_window(context_usage, context_window)
+    if context_window is None:
+        context_window = window
+    observed = compaction_progress(runtime, entries)
+    raw = raw_tokens_since_last_compaction(entries)
+    estimated = estimated_context_tokens(entries)
+    if usage_tokens is not None:
+        progress = usage_tokens
+        source = "context_usage"
+    else:
+        progress = estimated
+        source = "entries_estimate"
+    threshold = resolve_compact_after_tokens(cfg, context_window)
+    return {
+        "progress": progress,
+        "threshold": threshold,
+        "contextWindow": context_window,
+        "progressSource": source,
+        "contextTokens": usage_tokens,
+        "estimatedTokens": estimated,
+        "observedTokens": observed,
+        "rawTokens": raw,
+        "percent": (progress / context_window * 100) if context_window else None,
+        "thresholdPercent": (threshold / context_window * 100) if context_window else None,
+    }
+
+
 def should_trigger(
     runtime: Runtime,
     entries: list[dict[str, Any]],
@@ -118,28 +200,34 @@ def should_trigger(
         return {"trigger": False, "reason": "compact_hook_in_flight"}
     if not is_idle:
         return {"trigger": False, "reason": "not_idle"}
-    if context_window is None and ctx is not None:
-        try:
-            context_window = runtime.context_window(ctx)
-        except Exception:
-            context_window = None
-    threshold = resolve_compact_after_tokens(cfg, context_window)
-    progress = compaction_progress(runtime, entries)
+    snapshot = progress_snapshot(
+        runtime,
+        entries,
+        ctx=ctx,
+        context_window=context_window,
+        context_usage=context_usage,
+    )
+    context_tokens = snapshot["contextTokens"]
+    label = "context" if snapshot["progressSource"] in ("context_usage", "entries_estimate") else progress_label(runtime)
     result = {
         "trigger": False,
         "reason": "below_threshold",
-        "progress": progress,
-        "threshold": threshold,
-        "label": progress_label(runtime),
-        "contextWindow": context_window,
+        "progress": snapshot["progress"],
+        "threshold": snapshot["threshold"],
+        "label": label,
+        "contextWindow": snapshot["contextWindow"],
+        "progressSource": snapshot["progressSource"],
+        "contextTokens": context_tokens,
+        "estimatedTokens": snapshot["estimatedTokens"],
+        "observedTokens": snapshot["observedTokens"],
+        "rawTokens": snapshot["rawTokens"],
+        "percent": snapshot["percent"],
+        "thresholdPercent": snapshot["thresholdPercent"],
     }
-    if progress < threshold:
+    if snapshot["progress"] < snapshot["threshold"]:
         return result
-    if ctx is not None and context_usage is None:
-        context_usage = _safe_context_usage(ctx)
-    tokens = _context_usage_tokens(context_usage)
-    window = _usage_context_window(context_usage, context_window)
-    if not _usage_margin_ok(tokens, window):
+    margin_tokens = context_tokens if context_tokens is not None else snapshot["progress"]
+    if not _usage_margin_ok(margin_tokens, snapshot["contextWindow"]):
         result["reason"] = "context_full"
         return result
     result["trigger"] = True
@@ -156,7 +244,9 @@ def maybe_trigger_compaction(runtime: Runtime, ctx: Any) -> bool:
         return False
     decision = should_trigger(runtime, entries, ctx=ctx, is_idle=_is_idle(ctx))
     if not decision["trigger"]:
-        if decision["reason"] not in ("below_threshold", "passive"):
+        if decision["reason"] == "below_threshold":
+            debug_log(cfg, "compaction.trigger.below_threshold", decision)
+        elif decision["reason"] not in ("passive",):
             debug_log(cfg, "compaction.trigger.skip", decision)
         return False
 
@@ -164,7 +254,7 @@ def maybe_trigger_compaction(runtime: Runtime, ctx: Any) -> bool:
     label = decision["label"]
     notify(
         ctx,
-        f"Observational memory: compaction threshold reached (~{progress:,} {label} source tokens); "
+        f"Observational memory: compaction threshold reached (~{progress:,} {label} tokens); "
         "triggering compaction",
         "info",
     )
@@ -196,8 +286,9 @@ def maybe_trigger_compaction(runtime: Runtime, ctx: Any) -> bool:
         if current_entries is None:
             runtime.compact_in_flight = False
             return False
-        current_progress = compaction_progress(runtime, current_entries)
-        if current_progress < int(decision["threshold"]):
+        current_snapshot = progress_snapshot(runtime, current_entries, ctx=ctx)
+        current_progress = int(current_snapshot["progress"])
+        if current_progress < int(current_snapshot["threshold"]):
             runtime.compact_in_flight = False
             notify(
                 ctx,
